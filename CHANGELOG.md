@@ -8,6 +8,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Per-fact evidence for every contract behavior listed below is recorded in
 [docs/observed-behavior.md](docs/observed-behavior.md).
 
+## [1.0.1] - 2026-12-11
+
+### Fixed
+
+- **The Usage example on the repository page did not run.** Both blocks under
+  `## Usage` passed `presence_penalty`, `frequency_penalty` and `stop` as direct
+  keyword arguments of `build_responses_payload`. The signature has no such
+  parameters — provider-shaped leftovers travel through `extra=` — so the first
+  code a visitor copies raised
+  `TypeError: build_responses_payload() got an unexpected keyword argument
+  'presence_penalty'` before any payload existed. The examples now use `extra=`,
+  which is the path that still raises on a real penalty.
+- **Packaging metadata that would stop building.** `project.license` was a TOML
+  table and the classifiers carried `License :: OSI Approved :: MIT License`.
+  Both are deprecated and are rejected by setuptools from 2027-02-18. Replaced
+  with the SPDX string `license = "MIT"` plus `license-files`, so the wheel now
+  emits `License-Expression: MIT`. The build is warning-free.
+
+### Added
+
+- **`tests/test_readme_examples.py`**: the documentation is now executed by the
+  suite. One test runs the primary Usage block, one walks every
+  `build_responses_payload(...)` call in the README and asserts each keyword is
+  a real parameter, and one guards the inverse mistake by asserting the sampling
+  fields never become named parameters. Verified by negative control: restoring
+  the old README makes two of the three fail.
+
+### Tests
+
+250 tests, up from 247.
+
 ## [1.0.0] - 2026-12-11
 
 First release as a complete per-model contract layer. Earlier commits in this

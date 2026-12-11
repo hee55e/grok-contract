@@ -20,7 +20,7 @@ request leaves your process. Zero dependencies, standard library only.
 git clone https://github.com/hee55e/grok-contract
 cd grok-contract
 python -m pytest tests -q
-# 247 passed
+# 250 passed
 ```
 
 Requires Python 3.10+. CI runs the suite on Python 3.10, 3.11 and 3.12.
@@ -139,10 +139,15 @@ payload = build_responses_payload(
     "Explain why a retry loop needs backoff.",
     reasoning_effort="high",
     # A portable config carries these; xAI reasoning models reject them.
-    presence_penalty=0,
-    frequency_penalty=0.0,
-    stop=[],
+    # Pass provider-shaped leftovers through `extra` — they are inspected,
+    # not forwarded blindly.
+    extra={
+        "presence_penalty": 0,
+        "frequency_penalty": 0.0,
+        "stop": [],
+    },
 )
+# {'model': 'grok-4.7', 'input': '...', 'reasoning': {'effort': 'high'}}
 # presence_penalty / frequency_penalty / stop are gone.
 # reasoning.effort survived because grok-4.7 implements it.
 ```
@@ -150,7 +155,7 @@ payload = build_responses_payload(
 A real penalty is not silently discarded:
 
 ```python
-build_responses_payload("grok-4.7", "hi", presence_penalty=0.7)
+build_responses_payload("grok-4.7", "hi", extra={"presence_penalty": 0.7})
 # GrokContractError: xAI reasoning model grok-4.7 does not support presence_penalty.
 # Only a no-op default (0 / empty) is tolerated and dropped.
 ```
