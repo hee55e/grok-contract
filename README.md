@@ -1,51 +1,125 @@
 # grok-contract
 
-A portable client config written for OpenAI produces request bodies that the xAI
-Grok API rejects. This package catches those before the request is sent, and
-raises a readable error when a value cannot be honored instead of silently
-dropping it.
+**A verified contract layer for the xAI Grok API: it guarantees the request you
+build is one Grok will accept, for the specific model you named.**
 
-Zero dependencies. Standard library only. `git clone` and run the tests.
+Grok's API is OpenAI-compatible in *shape*, not in *contract*. The same request
+body that works against one provider is rejected by xAI with an opaque `400`
+that names no field — or worse, is accepted and silently does something
+different, including billing you at a rate you did not expect.
 
-```bash
-python -m pytest tests -q
-# 58 passed
-```
-
----
-
-## The problem this solves
-
-Grok's Responses API is OpenAI-compatible in shape, not in contract. Moving a
-working OpenAI integration onto `api.x.ai` fails in five specific places, and
-each failure is an opaque `400` that names no field:
-
-| What a portable config sends | What xAI does | What this package does |
-|---|---|---|
-| `presence_penalty: 0` on a reasoning model | `400` — field unsupported | Drops it: a zero penalty is a client default, not a request |
-| `presence_penalty: 0.7` on a reasoning model | `400` | Raises, naming the field — dropping it would change the answer |
-| `reasoning.effort` on `grok-4.20-0309-reasoning` | `400` — effort not implemented | Removes effort, keeps the rest of the reasoning block |
-| `include: ["web_search_call_output"]` | `400` — unknown include | Translates to `web_search_call.action.sources` |
-| `{"minLength": 1}` in a structured-output schema | `400`, no field named | Strips it, and can report exactly which keyword it removed |
-
-The distinction that matters throughout: **a no-op default is dropped, a real
-request raises.** Silently removing `presence_penalty: 0` changes nothing.
-Silently removing `presence_penalty: 0.7` would make the caller believe a
-constraint was applied when it was not.
-
----
-
-## Install
-
-No install. Clone and import:
+This library encodes what each Grok model actually accepts, resolves every
+per-model difference against that model, and raises a readable error before the
+request leaves your process. Zero dependencies, standard library only.
 
 ```bash
 git clone https://github.com/hee55e/grok-contract
 cd grok-contract
 python -m pytest tests -q
+# 247 passed
 ```
 
-Requires Python 3.10+ (`X | None` annotations).
+Requires Python 3.10+.
+
+---
+
+## What it guarantees
+
+Five properties, each enforced by tests:
+
+1. **The body is accepted.** A payload built here is one xAI accepts for the
+   named model. Unsupported values are refused locally, with the field named.
+2. **Per-model, never global.** Effort values, agent count, context window,
+   image parameters, tool wire types and schema keywords are all resolved
+   against the specific model. There is no "one value for every Grok model".
+3. **A no-op is dropped; a real request raises.** Removing `presence_penalty: 0`
+   changes nothing, so it is dropped silently. Removing `presence_penalty: 0.7`
+   would change the answer, so it raises instead.
+4. **Billing-relevant facts are encoded or refused, never guessed.** Where xAI
+   documents a cost consequence — a redirect target, a served tier — it is data
+   you can read. Where it does not, the value stays `None` rather than a guess.
+5. **Opaque data stays opaque.** Compaction `encrypted_content` is passed
+   through byte-for-byte and never parsed, cleaned or re-encoded.
+
+---
+
+## Model capability matrix
+
+Everything below is per model. Capability is **not** uniform across the family:
+`grok-4.20-0309-non-reasoning` has no reasoning capability while its reasoning
+sibling does, and they share a context window.
+
+### Text and reasoning models
+
+| Model | Context | Max output | `reasoning.effort` values | Default | `none` behavior |
+|---|---|---|---|---|---|
+| `grok-4.7` | 500K | no published limit | `low` `medium` `high` `xhigh` | `high` | not supported → clamps to `low` |
+| `grok-4.6` | 500K | no published limit | `low` `medium` `high` `xhigh` | `high` | not supported → clamps to `low` |
+| `grok-4.5` | 500K | 100K | `low` `medium` `high` | `high` | not supported → clamps to `low` |
+| `grok-4.3` | 1M | 100K | `none` `low` `medium` `high` | `low` | **supported** |
+| `grok-build-0.1` | 256K | 64K | *no effort dial* | — | — |
+| `grok-4.20-0309-reasoning` | 1M | 100K | *no effort dial* | — | — |
+| `grok-4.20-0309-non-reasoning` | 1M | 100K | *no effort dial* | — | — |
+| `grok-4.20-multi-agent-0309` | 2M | 100K | `low` `medium` `high` `xhigh` | omitted | — |
+
+Reading the matrix:
+
+- **`xhigh` is real on 4.7/4.6 and absent on 4.5.** A shared value set is wrong
+  on one of them.
+- **Only `grok-4.3` accepts `none`.** On 4.7/4.6/4.5 reasoning cannot be
+  disabled, so a configured `none` clamps to `low` — the nearest supported
+  intent — rather than being forwarded as a `400`.
+- **"No effort dial" is not "not a reasoning model".**
+  `grok-4.20-0309-reasoning` reasons; it simply has no effort parameter.
+- **`no published limit` is a fact, not a missing value.** `max_output_tokens`
+  is `None` for 4.7/4.6 because xAI publishes no text-output cap.
+
+### The multi-agent model is different in kind
+
+On `grok-4.20-multi-agent-0309`, `effort` does **not** control thinking depth.
+It selects how many agents collaborate:
+
+| `effort` | Agents |
+|---|---|
+| `low` | 4 |
+| `medium` | 4 |
+| `high` | 16 |
+| `xhigh` | 16 |
+
+Treating it as a reasoning dial changes cost and latency by a factor of four
+between adjacent values. `high` is not "think harder" — it is "run four times
+as many agents".
+
+### Image models
+
+All three use the JSON image endpoints (`/images/generations`, `/images/edits`),
+**not** the Responses API.
+
+| Model | Aspect ratios | Edit inputs | `quality` | Notes |
+|---|---|---|---|---|
+| `grok-imagine-image-2.0` | base + `21:9` `5:2` | up to 5 | `low` `medium` `auto` | extended parameter set |
+| `grok-imagine-image` | base only | up to 3 | *not supported* | |
+| `grok-imagine-image-quality` | base only | up to 3 | *not supported* | redirects to Image 2 |
+
+Base ratios: `1:1` `16:9` `9:16` `4:3` `3:4` `3:2` `2:3` `2:1` `1:2` `19.5:9`
+`9:19.5` `20:9` `9:20` `auto`.
+
+---
+
+## The failures this prevents
+
+| What a portable config sends | What xAI does | What this package does |
+|---|---|---|
+| `presence_penalty: 0` on a reasoning model | `400` — field unsupported | Drops it: a zero penalty is a client default, not a request |
+| `presence_penalty: 0.7` on a reasoning model | `400` | Raises, naming the field |
+| `reasoning.effort: "xhigh"` on `grok-4.5` | `400` | Raises; `xhigh` exists only on 4.7/4.6 |
+| `reasoning.effort` on `grok-4.20-0309-reasoning` | `400` — no effort dial | Removes effort, keeps the rest of the reasoning block |
+| `include: ["web_search_call_output"]` | `400` — unknown include | Translates to `web_search_call.action.sources` |
+| `{"minLength": 1}` in a structured-output schema | `400`, no field named | Strips it, and can report which keyword it removed |
+| `type: "code_execution"` as a tool | `400` — wrong wire type | Sends `code_interpreter` |
+| `quality` on `grok-imagine-image` | silently ignored | Refuses: only Image 2 has `quality` |
+| `aspect_ratio` on a single-image edit | silently ignored | Drops it; xAI derives the ratio from the input |
+| `service_tier: "default"` | identical to omitting it | Never sent; only `priority` goes on the wire |
 
 ---
 
@@ -59,7 +133,6 @@ from grok_contract import build_responses_payload
 payload = build_responses_payload(
     "grok-4.7",
     "Explain why a retry loop needs backoff.",
-    instructions="Be concise.",
     reasoning_effort="high",
     # A portable config carries these; xAI reasoning models reject them.
     presence_penalty=0,
@@ -78,36 +151,48 @@ build_responses_payload("grok-4.7", "hi", presence_penalty=0.7)
 # Only a no-op default (0 / empty) is tolerated and dropped.
 ```
 
-### Effort on a model that does not implement it
+### Resolve effort per model
 
 ```python
-payload = build_responses_payload(
-    "grok-4.20-0309-reasoning", "hi", reasoning_effort="high"
-)
-# effort removed; the model still reasons, it just has no effort dial.
+from grok_contract import resolve_effort, agent_count_for_effort
+
+resolve_effort("grok-4.7", "none")   # "low"  — reasoning cannot be disabled
+resolve_effort("grok-4.3", "none")   # "none" — genuinely supported
+resolve_effort("grok-4.5", "xhigh")  # "high" — xhigh does not exist on 4.5
+
+agent_count_for_effort("grok-4.20-multi-agent-0309", "high")   # 16
+agent_count_for_effort("grok-4.7", "high")                     # None — depth, not agents
 ```
 
-### Structured output
+Use `resolve_effort_strict` when you would rather be told your value was
+ignored than discover later that a different effort ran.
+
+### Native tools
 
 ```python
-from grok_contract import prepare_schema, validate_supported
+from grok_contract import (
+    build_web_search_tool, build_x_search_tool,
+    build_code_execution_tool, build_mcp_tool,
+)
 
-schema = {
-    "type": "object",
-    "properties": {
-        "title": {"type": "string", "minLength": 1, "default": "untitled"},
-    },
-    "required": ["title"],
-}
-prepared = prepare_schema(schema)
-# {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}
-validate_supported(prepared)  # passes
+build_code_execution_tool()          # {"type": "code_interpreter"}
+build_web_search_tool(allowed_domains=["x.ai", "docs.x.ai"])
+build_x_search_tool(allowed_x_handles=["@xai"], from_date="2026-01-01")
+
+# Both lists at once is rejected by xAI, so it fails here:
+build_web_search_tool(allowed_domains=["x.ai"], excluded_domains=["spam.example"])
+# GrokContractError: xAI web_search cannot set allowed and excluded lists together
+```
+
+Remote MCP only. `connector_id` and `require_approval` are OpenAI-shaped fields
+xAI does not implement, so they are dropped rather than forwarded:
+
+```python
+build_mcp_tool("https://mcp.example.com/mcp", connector_id="conn_123")
+# {"type": "mcp", "server_url": "..."}  — connector_id is not forwarded
 ```
 
 ### Images
-
-Grok does not serve image generation through the Responses API. It has its own
-endpoints, and the two image model generations accept different values.
 
 ```python
 from grok_contract import build_image_payload
@@ -118,6 +203,46 @@ build_image_payload("grok-imagine-image-2.0", "a lighthouse at dusk", aspect_rat
 build_image_payload("grok-imagine-image", "a lighthouse at dusk", aspect_ratio="21:9")
 # GrokContractError: grok-imagine-image does not accept aspect_ratio='21:9'
 ```
+
+Persist the result to the Files API. `filename` is required; the expiry window
+is one hour to thirty days:
+
+```python
+build_image_payload(
+    "grok-imagine-image-2.0",
+    "a lighthouse at dusk",
+    storage_options={"filename": "lighthouse.png", "expires_after": 86_400},
+)
+```
+
+### Compaction
+
+`POST /v1/responses/compact` returns one opaque item. Pass it back unchanged,
+and put new turns **after** it:
+
+```python
+from grok_contract import build_compacted_input
+
+input_items = build_compacted_input(compaction_item, new_turns)
+# [compaction item, *new_turns]
+```
+
+`encrypted_content` is never decoded. A malformed item is rejected locally
+rather than corrupting the continuation.
+
+### Continuation and stale recovery
+
+```python
+from grok_contract import continuation_policy, is_stale_response_error
+
+continuation_policy(store=False, has_previous_response_id=True)
+# ContinuationPolicy(allowed=False, reason="store=false without a WebSocket
+# connection cache: there is no server-side state to continue from")
+```
+
+`GrokClient.create_response` retries once on `previous_response_not_found`
+(HTTP 400) with the full history and no `previous_response_id` — the only form
+that can succeed, since the referenced response is gone.
 
 ### Live client
 
@@ -144,25 +269,36 @@ for event in client.stream_response(model="grok-4.7", input_items="Count to thre
 
 ---
 
-## What is encoded here, and why it is worth trusting
+## Details that are easy to get wrong
 
-Every constant in this package came from observing the live xAI API, not from
-reading a summary of it. The details that are easy to get wrong:
-
-- **Retired slugs still work.** `grok-4-0709`, `grok-code-fast-1`, `grok-3` and
-  others are still accepted and silently redirected to a current model, billed
-  at the target's rate. `RETIRED_SLUGS` records the mapping so a caller can see
-  what their old slug actually became.
-- **`service_tier: "default"` is not sent.** xAI treats it as identical to
-  omitting the field, so only `"priority"` is ever transmitted. The served tier
-  echoed in the response is what gets billed, not what was requested.
+- **Retired slugs still work, and bill as their target.** `grok-3`,
+  `grok-4-0709`, `grok-code-fast-1` and others are still accepted and silently
+  redirected, **charged at the target model's rate**. `REDIRECTS` records each
+  target, and `billing_model_for()` follows the chain to the end. Reasoning
+  slugs land on `grok-4.3` at `low`; non-reasoning slugs at `none`.
+- **`grok-imagine-image-quality` is not retired but does redirect.** It
+  resolves to Image 2 at quality `low`, so pinning it does not pin the old
+  model.
+- **`service_tier` is billed on what the response echoes, not what you asked
+  for.** A request can ask for `priority` and be served standard. Read
+  `is_priority_billed(response)`, never your own request setting.
+- **`grok-4.7` returns encrypted reasoning without being asked.** The other
+  Grok 4 reasoning models need `include=["reasoning.encrypted_content"]`.
+  Omitting it there silently loses reasoning continuity.
 - **`mcp_call_output` maps to nothing.** xAI returns MCP call output without any
   `include` value, so requesting it is invalid rather than redundant.
-- **`grok-imagine-image-quality` redirects to `grok-imagine-image-2.0`.** The
-  spec carries the redirect rather than pretending the slug is independent.
-- **`grok-4.20-0309-non-reasoning` has no `reasoning` capability** while its
-  reasoning sibling does, even though both share a context window. Capability
-  is per model, not per family.
+- **Include aliases are not cosmetic.** `web_search_call_output` →
+  `web_search_call.action.sources`, `code_execution_call_output` →
+  `code_interpreter_call.outputs`, `collections_search_call_output` →
+  `file_search_call.results`.
+- **`file_search` and `collections_search` are the same tool.** xAI's shape uses
+  `collections`; the OpenAI-compatible alias uses `vector_store_ids`. Both are
+  accepted.
+- **WebSocket mode is deliberately not wrapped.** xAI serves Responses over
+  `wss://api.x.ai/v1/responses` with a connection-local cache. That cache is
+  what makes stateless continuation safe across `store=false`. An HTTP wrapper
+  owns no socket, so it suppresses the `previous_response_id` optimization
+  instead of attempting and recovering from it.
 
 ---
 
@@ -171,34 +307,51 @@ reading a summary of it. The details that are easy to get wrong:
 1. **Drop a no-op, raise on a real request.** The only silent transformations
    are ones that cannot change the result.
 2. **Normalize per model, never globally.** An aspect ratio, an effort value, a
-   schema keyword — all resolved against the specific model.
+   schema keyword, a tool wire type — all resolved against the specific model.
 3. **Fail before the network.** A contract error is local, readable, and names
    the field. A `400` from xAI names nothing.
-4. **No dependencies.** The package must run after a clone with no install step,
+4. **Never guess a documented-unknown.** Where xAI states no value, the answer
+   is `None`, not a plausible default. `grok-4-0709`'s redirect effort is
+   unknown and stays unknown.
+5. **No dependencies.** The package must run after a clone with no install step,
    so the contract can be inspected and verified without trusting a lockfile.
-
----
-
-## Test coverage
-
-58 tests, grouped by the failure each one prevents:
-
-- `test_reasoning.py` — no-op vs. real sampling values, effort support per model
-- `test_schema.py` — default stripping, unsupported keyword removal, path reporting
-- `test_include_and_image.py` — include aliases, per-model aspect ratios, edit limits
-
-```bash
-python -m pytest tests -q
-```
 
 ---
 
 ## Scope
 
-This is the contract layer, not a full SDK. It does not manage conversation
-state, retries, or token accounting — those belong to the application. What it
-does own is the boundary between "a request my config produced" and "a request
-xAI will accept", which is where portable integrations actually break.
+This is the **contract layer**, and that boundary is deliberate: it owns the
+difference between "a request my config produced" and "a request xAI will
+accept", which is where portable integrations break. It does not own
+conversation storage, retries beyond the documented stale-continuation
+recovery, token accounting, or application state — those belong to your
+application, and wrapping them here would mean shipping a half-SDK whose
+opinions you would have to fight.
+
+What it does own is complete for that boundary: model capability, reasoning and
+sampling, structured-output schemas, include aliases, native tools, image
+parameters and storage, compaction passthrough, continuation policy, and
+billing-relevant redirect and tier facts.
+
+---
+
+## Test coverage
+
+247 tests, grouped by the failure each one prevents:
+
+| File | Covers |
+|---|---|
+| `test_reasoning.py` | no-op vs. real sampling values, effort support per model |
+| `test_capabilities.py` | effort matrix, `none` clamping, agent count, context windows |
+| `test_schema.py` | default stripping, unsupported keyword removal, path reporting |
+| `test_include_and_image.py` | include aliases, per-model aspect ratios, edit limits |
+| `test_image_and_encrypted_reasoning.py` | quality gating, single-edit ratio, storage options, encrypted-reasoning asymmetry |
+| `test_tools.py` | wire types, filter caps, allow/exclude exclusivity, MCP restrictions |
+| `test_compaction_and_continuation.py` | opaque passthrough, ordering, stale recovery, `store=false` policy |
+| `test_service_tier_and_retired.py` | tier omission, response-echoed billing, redirect table |
+
+Every constant in this package corresponds to a specific documented xAI
+behavior. Nothing here is a guess.
 
 ## License
 

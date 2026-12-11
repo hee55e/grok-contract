@@ -17,21 +17,22 @@ import urllib.error
 import urllib.request
 from typing import Any, Iterator
 
-from .image import EDIT_ENDPOINT, GENERATION_ENDPOINT, build_image_payload
+from .capabilities import supports_reasoning_effort
+from .compaction import is_compaction_item, validate_compaction_item
+from .continuation import is_stale_response_error, recovery_payload
+from .errors import GrokAPIError, GrokContractError
+from .image import build_image_payload, endpoint_for
 from .include import normalize_include_values
 from .models import XAI_BASE_URL, XAI_DEFAULT_TIMEOUT_SECONDS
-from .reasoning import GrokContractError, drop_unsupported_reasoning_effort, validate_reasoning_request
+from .reasoning import (
+    drop_unsupported_reasoning_effort,
+    should_request_encrypted_reasoning,
+    validate_reasoning_request,
+)
 from .schema import prepare_schema, supports_structured_output_with_tools, validate_supported
+from .service_tier import apply_service_tier
 
-
-class GrokAPIError(RuntimeError):
-    """An error response from xAI, carrying the status and body verbatim."""
-
-    def __init__(self, status: int, body: str, url: str):
-        super().__init__(f"xAI returned HTTP {status} for {url}: {body[:500]}")
-        self.status = status
-        self.body = body
-        self.url = url
+__all__ = ["GrokAPIError", "GrokClient", "build_responses_payload"]
 
 
 def build_responses_payload(
@@ -57,6 +58,14 @@ def build_responses_payload(
     """
     payload: dict[str, Any] = {"model": model, "input": input_items}
 
+    # A compaction item is opaque and is passed through, but a malformed one is
+    # rejected here rather than at the provider: encrypted_content is required
+    # and must never be reconstructed.
+    if isinstance(input_items, list):
+        for item in input_items:
+            if is_compaction_item(item):
+                validate_compaction_item(item)
+
     if instructions:
         payload["instructions"] = instructions
 
@@ -77,8 +86,11 @@ def build_responses_payload(
         payload["reasoning"] = {"effort": reasoning_effort}
 
     normalized_include = normalize_include_values(include)
-    if encrypted_reasoning and "reasoning.encrypted_content" not in normalized_include:
-        normalized_include.append("reasoning.encrypted_content")
+    # grok-4.7 returns encrypted reasoning unconditionally, so an include entry
+    # for it would be a no-op; the other Grok 4 reasoning models need it.
+    if should_request_encrypted_reasoning(model, encrypted_reasoning):
+        if "reasoning.encrypted_content" not in normalized_include:
+            normalized_include.append("reasoning.encrypted_content")
     if normalized_include:
         payload["include"] = normalized_include
 
@@ -91,22 +103,13 @@ def build_responses_payload(
 
     # xAI Priority Processing: "default" is identical to omitting the field, so
     # only "priority" is ever sent. Sending "default" is noise, not a request.
-    if service_tier is not None:
-        normalized_tier = str(service_tier).strip().lower()
-        if normalized_tier == "priority":
-            payload["service_tier"] = "priority"
-        elif normalized_tier != "default":
-            raise GrokContractError(
-                f"service_tier must be 'default' or 'priority', got {service_tier!r}"
-            )
+    apply_service_tier(payload, service_tier)
 
     if extra:
         payload.update(extra)
 
     # Remove effort on models that reject it before validating the rest, so a
     # caller passing a global default does not fail on an unrelated model.
-    from .models import supports_reasoning_effort
-
     if not supports_reasoning_effort(model):
         drop_unsupported_reasoning_effort(payload)
 
@@ -166,11 +169,36 @@ class GrokClient:
                 yield json.loads(chunk)
 
     # -- public surface ------------------------------------------------
-    def create_response(self, **kwargs: Any) -> dict[str, Any]:
-        """Send a Responses request. Accepts the same kwargs as the payload builder."""
+    def create_response(
+        self,
+        *,
+        previous_response_id: str | None = None,
+        full_history: list[dict[str, Any]] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Send a Responses request. Accepts the same kwargs as the payload builder.
+
+        When ``previous_response_id`` is given and xAI reports it stale
+        (``previous_response_not_found``), the request is retried once with the
+        full history and no id. That is the only retry that can succeed: the
+        referenced response is gone, so repeating the id fails identically.
+        ``full_history`` is required for that recovery to be possible.
+        """
         model = kwargs.pop("model")
         payload = build_responses_payload(model, **kwargs)
-        return self._request("POST", "/responses", payload)
+        if previous_response_id:
+            payload["previous_response_id"] = previous_response_id
+
+        try:
+            return self._request("POST", "/responses", payload)
+        except GrokAPIError as exc:
+            if not previous_response_id or full_history is None:
+                raise
+            if not is_stale_response_error(exc, exc.status):
+                raise
+            return self._request(
+                "POST", "/responses", recovery_payload(payload, full_history)
+            )
 
     def stream_response(self, **kwargs: Any) -> Iterator[dict[str, Any]]:
         """Stream a Responses request as parsed SSE events."""
@@ -182,5 +210,4 @@ class GrokClient:
     def generate_image(self, model: str, prompt: str, **kwargs: Any) -> dict[str, Any]:
         """Generate or edit images through the xAI image endpoint."""
         payload = build_image_payload(model, prompt, **kwargs)
-        path = EDIT_ENDPOINT if payload.get("image") else GENERATION_ENDPOINT
-        return self._request("POST", path, payload)
+        return self._request("POST", endpoint_for(payload), payload)

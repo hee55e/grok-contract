@@ -11,13 +11,21 @@ anything. This module separates the two cases:
 
 `reasoning.effort` is only accepted on a subset of models. On any other
 reasoning model it must be removed, not downgraded.
+
+Encrypted reasoning is asymmetric across the family: `grok-4.7` returns it even
+when `include` does not ask for it, while the other Grok 4 reasoning models
+return it only when `include=["reasoning.encrypted_content"]` is sent. Asking a
+model for something it always sends is redundant; *not* asking where it is
+conditional silently loses reasoning continuity.
 """
 
 from __future__ import annotations
 
 from typing import Any, Final
 
-from .models import REASONING_EFFORT_MODELS, is_reasoning_model
+from .capabilities import supports_reasoning_effort as _supports_effort
+from .errors import GrokContractError
+from .models import is_reasoning_model
 
 #: Fields xAI reasoning models do not implement.
 UNSUPPORTED_REASONING_FIELDS: Final[tuple[str, ...]] = (
@@ -30,10 +38,6 @@ UNSUPPORTED_REASONING_FIELDS: Final[tuple[str, ...]] = (
 REASONING_EFFORT_VALUES: Final[frozenset[str]] = frozenset(
     {"none", "low", "medium", "high", "xhigh"}
 )
-
-
-class GrokContractError(ValueError):
-    """Raised when a request would be rejected by xAI, before it is sent."""
 
 
 def is_noop_sampling_value(field_name: str, value: Any) -> bool:
@@ -58,7 +62,45 @@ def is_noop_sampling_value(field_name: str, value: Any) -> bool:
 
 
 def supports_reasoning_effort(model_id: str) -> bool:
-    return model_id in REASONING_EFFORT_MODELS
+    """Whether this model implements `reasoning.effort`.
+
+    Delegates to the capability matrix so there is one owner of that fact.
+    """
+    return _supports_effort(model_id)
+
+
+def always_returns_encrypted_reasoning(model_id: str) -> bool:
+    """Whether this model returns encrypted reasoning without being asked.
+
+    `grok-4.7` does, so a caller needs no include entry for it and adding one
+    changes nothing.
+    """
+    return model_id == "grok-4.7"
+
+
+def should_request_encrypted_reasoning(model_id: str, requested: bool = False) -> bool:
+    """Whether to add `reasoning.encrypted_content` to the include list.
+
+    Only when the caller asked for it and the model does not already return it
+    unconditionally. Asking a model for something it always sends is a no-op,
+    and asking a non-reasoning model is invalid.
+    """
+    if not requested:
+        return False
+    if always_returns_encrypted_reasoning(model_id):
+        return False
+    return is_reasoning_model(model_id)
+
+
+def needs_encrypted_reasoning_include(model_id: str) -> bool:
+    """Whether omitting the include silently loses reasoning continuity.
+
+    True for Grok 4 reasoning models other than `grok-4.7`, which is the case
+    a caller must handle explicitly.
+    """
+    if always_returns_encrypted_reasoning(model_id):
+        return False
+    return is_reasoning_model(model_id)
 
 
 def drop_unsupported_reasoning_effort(payload: dict[str, Any]) -> bool:

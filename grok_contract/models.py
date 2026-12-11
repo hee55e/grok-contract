@@ -1,16 +1,33 @@
-"""xAI Grok model catalog and capability sets.
+"""xAI Grok model catalog.
 
-Facts here were derived from observed xAI Responses API behaviour, not from
-guessing. Where xAI retires a slug it keeps accepting it for a while and
-silently redirects it, which is why retired slugs are listed separately from
-active ones: sending a retired slug still works, but it bills at the target
-model's rate and loses whatever the retired slug used to mean.
+Two things make this catalog more than a list of names. First, capability is per
+model, not per family: `grok-4.20-0309-non-reasoning` has no reasoning capability
+while its reasoning sibling does, and they share a context window. Second, a
+retired slug is not gone — xAI keeps accepting it and silently redirects it,
+billed at the target's rate, so retired slugs are recorded separately rather
+than being treated as unknown models.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Final
+
+from .retired import RETIRED_SLUGS, is_retired
+
+__all__ = [
+    "MODELS",
+    "RETIRED_SLUGS",
+    "STRUCTURED_OUTPUT_TOOL_MODELS",
+    "UNSUPPORTED_SCHEMA_KEYS",
+    "XAI_BASE_URL",
+    "XAI_DEFAULT_TIMEOUT_SECONDS",
+    "XAI_ENCRYPTED_REASONING_INCLUDE",
+    "ModelSpec",
+    "is_retired",
+    "is_reasoning_model",
+    "resolve_model",
+]
 
 XAI_BASE_URL: Final[str] = "https://api.x.ai/v1"
 XAI_DEFAULT_TIMEOUT_SECONDS: Final[float] = 3600.0
@@ -22,10 +39,17 @@ XAI_ENCRYPTED_REASONING_INCLUDE: Final[str] = "reasoning.encrypted_content"
 
 @dataclass(frozen=True)
 class ModelSpec:
+    """What one Grok model accepts and how much it can hold.
+
+    ``max_output_tokens`` is ``None`` where xAI publishes no text-output limit,
+    which is a fact about the model rather than a missing value.
+    """
+
     id: str
     context_window: int | None
     max_output_tokens: int | None
     supports: frozenset[str] = field(default_factory=frozenset)
+    knowledge_cutoff: str | None = None
     redirect_model: str | None = None
 
     @property
@@ -36,12 +60,18 @@ class ModelSpec:
     def is_image(self) -> bool:
         return "image_generation" in self.supports
 
+    @property
+    def has_published_output_limit(self) -> bool:
+        return self.max_output_tokens is not None
+
 
 def _spec(
     model_id: str,
     context_window: int | None,
     max_output_tokens: int | None,
     supports: tuple[str, ...],
+    *,
+    knowledge_cutoff: str | None = None,
     redirect_model: str | None = None,
 ) -> ModelSpec:
     return ModelSpec(
@@ -49,6 +79,7 @@ def _spec(
         context_window=context_window,
         max_output_tokens=max_output_tokens,
         supports=frozenset(supports),
+        knowledge_cutoff=knowledge_cutoff,
         redirect_model=redirect_model,
     )
 
@@ -64,8 +95,20 @@ _TEXT_SUPPORTS: Final[tuple[str, ...]] = (
 MODELS: Final[dict[str, ModelSpec]] = {
     spec.id: spec
     for spec in (
-        _spec("grok-4.7", 500_000, None, _TEXT_SUPPORTS),
-        _spec("grok-4.6", 500_000, None, _TEXT_SUPPORTS),
+        _spec(
+            "grok-4.7",
+            500_000,
+            None,
+            _TEXT_SUPPORTS,
+            knowledge_cutoff="May 2026",
+        ),
+        _spec(
+            "grok-4.6",
+            500_000,
+            None,
+            _TEXT_SUPPORTS,
+            knowledge_cutoff="February 1, 2026",
+        ),
         _spec("grok-4.5", 500_000, 100_000, _TEXT_SUPPORTS),
         _spec("grok-4.3", 1_000_000, 100_000, _TEXT_SUPPORTS),
         _spec("grok-build-0.1", 256_000, 64_000, _TEXT_SUPPORTS),
@@ -89,40 +132,11 @@ MODELS: Final[dict[str, ModelSpec]] = {
     )
 }
 
-#: Slugs xAI still accepts but redirects. Sending one is not an error; it just
-#: silently becomes the target model and bills at that model's rate.
-RETIRED_SLUGS: Final[dict[str, str]] = {
-    "grok-4-1-fast-reasoning": "grok-4.3",
-    "grok-4-1-fast-non-reasoning": "grok-4.3",
-    "grok-4-fast-reasoning": "grok-4.3",
-    "grok-4-fast-non-reasoning": "grok-4.3",
-    "grok-4-0709": "grok-4.3",
-    "grok-code-fast-1": "grok-build-0.1",
-    "grok-3": "grok-4.3",
-    "grok-imagine-image-pro": "grok-imagine-image-quality",
-}
-
-#: Only these accept `reasoning.effort`. Everything else must omit it, and
-#: sending it on another reasoning model is a 400, not a silent downgrade.
-REASONING_EFFORT_MODELS: Final[frozenset[str]] = frozenset(
-    {
-        "grok-4.7",
-        "grok-4.6",
-        "grok-4.5",
-        "grok-4.5-latest",
-        "grok-4.3",
-        "grok-4.3-latest",
-        "grok-latest",
-        "grok-4.20-multi-agent",
-        "grok-4.20-multi-agent-0309",
-    }
-)
-
 #: Reasoning models that reject presence_penalty / frequency_penalty / stop
 #: outright unless the value is a no-op default.
 REASONING_MODELS: Final[frozenset[str]] = frozenset(
     model_id for model_id, spec in MODELS.items() if spec.is_reasoning
-) | frozenset({"grok-4.20", "grok-4.20-reasoning", "grok-4.20-reasoning-latest"})
+)
 
 #: Models that accept structured outputs together with tool calling.
 STRUCTURED_OUTPUT_TOOL_MODELS: Final[frozenset[str]] = frozenset(
@@ -168,11 +182,8 @@ def resolve_model(model_id: str) -> ModelSpec | None:
     return MODELS.get(model_id)
 
 
-def is_retired(model_id: str) -> bool:
-    return model_id in RETIRED_SLUGS
-
-
 def is_reasoning_model(model_id: str) -> bool:
+    """Whether xAI treats this model as a reasoning model for request shaping."""
     spec = MODELS.get(model_id)
     if spec is not None:
         return spec.is_reasoning

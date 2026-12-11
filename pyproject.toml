@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "grok-contract"
-version = "1.0.0"
-description = "Make xAI Grok requests that the API actually accepts: reasoning, schema, include and image parameter contracts."
+version = "2.0.0"
+description = "Verified contract layer for the xAI Grok API: per-model capability matrix, reasoning, schemas, native tools, images, compaction and billing-relevant redirects."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "hee55e" }]
-keywords = ["xai", "grok", "llm", "api", "contract", "validation"]
+keywords = ["xai", "grok", "llm", "api", "contract", "validation", "capabilities", "reasoning", "image"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
