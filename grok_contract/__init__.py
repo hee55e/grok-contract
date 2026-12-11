@@ -139,7 +139,7 @@ from .tools import (
     wire_type_for,
 )
 
-__version__ = "2.0.0"
+__version__ = "1.0.0"
 
 #: Models that implement ``reasoning.effort``. Derived from the capability
 #: matrix so the two can never disagree.

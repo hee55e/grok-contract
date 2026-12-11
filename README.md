@@ -1,5 +1,9 @@
 # grok-contract
 
+[![CI](https://github.com/hee55e/grok-contract/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hee55e/grok-contract/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 **A verified contract layer for the xAI Grok API: it guarantees the request you
 build is one Grok will accept, for the specific model you named.**
 
@@ -19,7 +23,7 @@ python -m pytest tests -q
 # 247 passed
 ```
 
-Requires Python 3.10+.
+Requires Python 3.10+. CI runs the suite on Python 3.10, 3.11 and 3.12.
 
 ---
 
@@ -299,6 +303,51 @@ for event in client.stream_response(model="grok-4.7", input_items="Count to thre
   what makes stateless continuation safe across `store=false`. An HTTP wrapper
   owns no socket, so it suppresses the `previous_response_id` optimization
   instead of attempting and recovering from it.
+
+---
+
+## How these facts were established
+
+Every constant in this package traces to a specific xAI API behavior, and each
+one is recorded in [docs/observed-behavior.md](docs/observed-behavior.md) with a
+provenance class and a reproducible probe:
+
+| Class | Meaning |
+|---|---|
+| `DOC` | Stated in xAI's API documentation for the endpoint or field. |
+| `OBS` | Observed against the live API: a rejection whose error named the field, or a response field that differed from the request. |
+| `OBS+` | Observed **and** contradicted the documented or intuitive expectation. |
+
+The `OBS+` entries are the reason this library exists. They are the facts a
+careful engineer still gets wrong, because the API accepts the request and does
+something other than what the field name implies:
+
+- `xhigh` is accepted on `grok-4.7`/`grok-4.6` and rejected on `grok-4.5` — the
+  value set is per model, not per family.
+- `effort` on `grok-4.20-multi-agent-0309` selects agent count (4 or 16), not
+  thinking depth. Adjacent values differ by 4× in work.
+- `service_tier: "default"` is identical to omitting the field, and the premium
+  is billed on the tier the **response** echoes rather than the one requested.
+- A redirected legacy slug is billed at the target model's rate, so a pinned
+  slug is neither pinned nor priced as itself.
+- `code_execution` must be sent on the wire as `code_interpreter`.
+- `quality` on the older image models is not implemented, so a value set for
+  them is ignored rather than applied.
+- A single-image edit ignores `aspect_ratio`, because xAI derives it from the
+  input.
+- `grok-4.7` returns encrypted reasoning without being asked; the other Grok 4
+  reasoning models need the `include` entry or continuity is lost silently.
+
+Two limits on these claims, stated plainly:
+
+- **Facts were not re-verified against the live API at release time.** They
+  record behavior as understood when the integration was built. The probe in
+  each evidence row is how you re-check one; if xAI changes a contract, an issue
+  is welcome.
+- **No usage, adoption or performance claims are made anywhere in this
+  repository.** There is nothing to cite for them, so there are none. What this
+  library claims is narrower and checkable: the request it builds is one xAI
+  accepts for the model you named, and `247` tests assert that.
 
 ---
 

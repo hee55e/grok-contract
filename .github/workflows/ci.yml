@@ -1,0 +1,100 @@
+name: CI
+
+# The badge in README.md points at this file on the main branch:
+#   .github/workflows/ci.yml @ main
+# Renaming this file or the branch breaks the badge, so keep the two in step.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # The library itself has no dependencies; pytest is the test runner only.
+      # Nothing is installed from the project, so the suite runs against the
+      # source tree exactly as a fresh clone would see it.
+      - name: Install test runner
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+
+      - name: Run test suite
+        run: python -m pytest tests -q
+
+      # Guards the "standard library only" claim in CI rather than only in prose:
+      # if a third-party import ever creeps into the package, this fails.
+      - name: Verify zero runtime dependencies
+        run: |
+          python - <<'PY'
+          import ast
+          import pathlib
+          import sys
+
+          stdlib = sys.stdlib_module_names
+          offenders = []
+          for path in sorted(pathlib.Path("grok_contract").rglob("*.py")):
+              tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Import):
+                      names = [alias.name for alias in node.names]
+                  elif isinstance(node, ast.ImportFrom):
+                      if node.level:  # relative import inside the package
+                          continue
+                      names = [node.module or ""]
+                  else:
+                      continue
+                  for name in names:
+                      root = name.split(".")[0]
+                      if root and root not in stdlib:
+                          offenders.append(f"{path}: {name}")
+
+          if offenders:
+              print("third-party imports found:")
+              print("\n".join(offenders))
+              raise SystemExit(1)
+          print("no third-party imports in grok_contract/")
+          PY
+
+  import-check:
+    name: import on py${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # The package must import with nothing installed. This is the claim the
+      # README makes, so it is asserted on a clean interpreter.
+      - name: Import the package with no dependencies installed
+        run: python -c "import grok_contract; print(grok_contract.__version__)"
