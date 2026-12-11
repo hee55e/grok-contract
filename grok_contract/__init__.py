@@ -149,7 +149,7 @@ try:  # pragma: no cover - depends on how the package was obtained
 
     __version__ = _dist_version("grok-contract")
 except Exception:  # PackageNotFoundError, or a source tree that was never installed
-    __version__ = "1.0.1"
+    __version__ = "1.0.2"
 
 #: Models that implement ``reasoning.effort``. Derived from the capability
 #: matrix so the two can never disagree.

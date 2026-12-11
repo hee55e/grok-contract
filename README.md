@@ -17,7 +17,12 @@ per-model difference against that model, and raises a readable error before the
 request leaves your process. Zero dependencies, standard library only.
 
 ```bash
-# Install directly from this repository (no package index required)
+pip install grok-contract
+```
+
+From the repository instead, if you prefer to track `main`:
+
+```bash
 pip install git+https://github.com/hee55e/grok-contract.git
 ```
 
@@ -32,8 +37,8 @@ python -m pytest tests -q
 
 Requires Python 3.10+. CI runs the suite on Python 3.10, 3.11 and 3.12.
 
-> Not on PyPI yet, so `pip install grok-contract` does not resolve. Use the
-> `git+https` form above until a release is published there.
+Published on PyPI as [`grok-contract`](https://pypi.org/project/grok-contract/).
+Both install paths resolve to the same code.
 
 ---
 

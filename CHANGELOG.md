@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Per-fact evidence for every contract behavior listed below is recorded in
 [docs/observed-behavior.md](docs/observed-behavior.md).
 
+## [1.0.2] - 2026-12-11
+
+### Changed
+
+- Published to PyPI as `grok-contract`. `pip install grok-contract` now
+  resolves; the `git+https` form still works and installs identical code.
+- README no longer claims the package is absent from PyPI.
+
 ## [1.0.1] - 2026-12-11
 
 ### Fixed
