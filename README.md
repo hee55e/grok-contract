@@ -10,9 +10,9 @@ An independent Python library by [Hee Lee](https://github.com/hee55e).
 It checks requests against bundled model rules, not a live endpoint.
 A local pass does not guarantee API acceptance. No runtime dependencies.
 
-**[Grok in KAIT: one search, two direct answers](docs/grok-in-kait.md)** · [Watch the runtime (2:16)](https://raw.githubusercontent.com/hee55e/kait-proof/master/kait-demo-2026-12-11.mp4) · [Try Studio without signing in](https://hee55e.github.io/kait-public/)
+**[Would you ship these two posters together?](docs/grok-in-kait.md)** · [Watch the 29-second KAIT run](https://raw.githubusercontent.com/hee55e/kait-proof/master/railmoth/studio.mp4) · [Try Studio](https://hee55e.github.io/kait-public/)
 
-I build KAIT, a runtime where each agent has its own model and tools. For a Korean research assistant, I wanted Grok to look up a changing event schedule but answer a question about an idiom without opening a browser. [The field note](docs/grok-in-kait.md) separates those live checks from the offline request checks below.
+Build a structured image-readback request for an actual exported PNG with `python -m examples.railmoth`. The example prints JSON locally. It does not call Grok.
 
 ## Try it offline: same prompt, three settings
 
