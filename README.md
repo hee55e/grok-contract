@@ -4,17 +4,34 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**A verified contract layer for the xAI Grok API: it guarantees the request you
-build is one Grok will accept, for the specific model you named.**
+**Catch incompatible Grok request settings before sending a prompt.**
 
-Grok's API is OpenAI-compatible in *shape*, not in *contract*. The same request
-body that works against one provider is rejected by xAI with an opaque `400`
-that names no field — or worse, is accepted and silently does something
-different, including billing you at a rate you did not expect.
+An independent Python library by [Hee Lee](https://github.com/hee55e).
+It checks requests against bundled model rules, not a live endpoint.
+A local pass does not guarantee API acceptance. No runtime dependencies.
 
-This library encodes what each Grok model actually accepts, resolves every
-per-model difference against that model, and raises a readable error before the
-request leaves your process. Zero dependencies, standard library only.
+## Try it offline: same prompt, three settings
+
+A shared client may supply a default penalty of `0`. Dropping that default
+is different from silently discarding a penalty someone explicitly requested.
+Run [the example](examples/preflight.py) from the repository root with Python 3.10+:
+
+```bash
+python -m examples.preflight
+```
+
+```text
+0 -> {"input": "Explain backoff.", "model": "grok-4.7"}
+0.7 -> blocked: presence_penalty
+false -> blocked: presence_penalty
+```
+
+The last case catches a Python trap: `False == 0`, but JSON `false` is not a
+numeric default. No API key, network call, or paid inference is involved.
+
+More by Hee Lee: [KAIT agent runtime demo](https://github.com/hee55e/kait-proof) · [Browser automation contracts](https://github.com/hee55e/browser-contract).
+
+## Install
 
 ```bash
 pip install grok-contract
@@ -32,22 +49,21 @@ To work on the library itself:
 git clone https://github.com/hee55e/grok-contract
 cd grok-contract
 python -m pytest tests -q
-# 250 passed
 ```
 
 Requires Python 3.10+. CI runs the suite on Python 3.10, 3.11 and 3.12.
 
 Published on PyPI as [`grok-contract`](https://pypi.org/project/grok-contract/).
-Both install paths resolve to the same code.
+The main branch may include changes not yet on PyPI.
 
 ---
 
-## What it guarantees
+## What it checks
 
 Five properties, each enforced by tests:
 
-1. **The body is accepted.** A payload built here is one xAI accepts for the
-   named model. Unsupported values are refused locally, with the field named.
+1. **Local validation.** The builder checks covered fields against the named
+   model’s bundled rules and reports unsupported settings locally.
 2. **Per-model, never global.** Effort values, agent count, context window,
    image parameters, tool wire types and schema keywords are all resolved
    against the specific model. There is no "one value for every Grok model".
@@ -419,8 +435,7 @@ billing-relevant redirect and tier facts.
 | `test_compaction_and_continuation.py` | opaque passthrough, ordering, stale recovery, `store=false` policy |
 | `test_service_tier_and_retired.py` | tier omission, response-echoed billing, redirect table |
 
-Every constant in this package corresponds to a specific documented xAI
-behavior. Nothing here is a guess.
+Model behavior may change between releases. See the evidence notes above.
 
 ## License
 
