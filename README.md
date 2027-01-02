@@ -10,7 +10,7 @@ An independent Python library by [Hee Lee](https://github.com/hee55e).
 It checks requests against bundled model rules, not a live endpoint.
 A local pass does not guarantee API acceptance. No runtime dependencies.
 
-**[Would you ship these two posters together?](docs/grok-in-kait.md)** · [Watch the 29-second KAIT run](https://raw.githubusercontent.com/hee55e/kait-proof/master/railmoth/studio.mp4) · [Try Studio](https://hee55e.github.io/kait-public/)
+**[Watch KAIT Studio running in an isolated workroom](https://raw.githubusercontent.com/hee55e/kait-proof/master/workroom/studio-workroom.mp4)** · [Read the run record](https://github.com/hee55e/kait-proof#readme) · [Try the offline Studio card](https://hee55e.github.io/kait-public/)
 
 Build a structured image-readback request for an actual exported PNG with `python -m examples.railmoth`. The example prints JSON locally. It does not call Grok.
 
